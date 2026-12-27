@@ -1,0 +1,64 @@
+name: Aurora Mod
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Crear el mod
+        run: |
+          mkdir -p mod/pkg
+          cat > mod/CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.22)
+          project(aurora CXX)
+          set(CMAKE_CXX_STANDARD 20)
+          set(PL "${CMAKE_CURRENT_LIST_DIR}/../app/src/main/cpp/preloader")
+          add_subdirectory("${PL}" preloader)
+          add_library(aurora SHARED aurora.cpp)
+          target_include_directories(aurora PRIVATE "${PL}/include")
+          target_link_libraries(aurora PRIVATE preloader log)
+          CMAKE
+          cat > mod/aurora.cpp <<'CPP'
+          #include <pl/Mod.hpp>
+          #include <pl/ModMenu.hpp>
+
+          class Aurora {
+          public:
+            static Aurora &instance() { static Aurora a; return a; }
+            bool load() { return true; }
+            bool enable() {
+              return pl::modmenu::ModuleBuilder("aurora.main", "Aurora_Client")
+                  .modId(ll::mod::NativeMod::current()->getId())
+                  .description("Primera prueba del mod nativo")
+                  .defaultEnabled(true)
+                  .registerModule();
+            }
+            bool disable() { pl::modmenu::unregisterModule("aurora.main"); return true; }
+            bool unload() { return disable(); }
+          };
+
+          PL_REGISTER_MOD(Aurora, Aurora::instance())
+          CPP
+          cat > mod/pkg/manifest.json <<'JSON'
+          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.1.0","entry":"libaurora.so","minecraft_versions":[]}
+          JSON
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+      - name: Compilar
+        run: |
+          cmake -S mod -B mod/build \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build mod/build --target aurora -j4
+          cp "$(find mod/build -name libaurora.so | head -1)" mod/pkg/
+          cd mod/pkg && zip ../../Aurora_Client.levipack manifest.json libaurora.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Aurora_Client-mod
+          path: Aurora_Client.levipack
