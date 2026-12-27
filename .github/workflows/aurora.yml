@@ -18,7 +18,6 @@ jobs:
               assert re.search(old, s, re.M), f"No encontrado en {path}: {old}"
               p.write_text(re.sub(old, new, s, flags=re.M))
           g = "app/build.gradle"
-          edit(g, r'applicationId "org\.levimc\.launcher"', 'applicationId "org.aurora.client"')
           edit(g, r"^.*discord_partner_sdk\.aar.*$", "")
           edit(g, r"(mappingFileUploadEnabled|nativeSymbolUploadEnabled) true", r"\1 false")
           edit("app/src/main/res/values/strings.xml", r'(name="app_name">)[^<]*', r"\1Aurora_Client")
@@ -34,7 +33,7 @@ jobs:
           pathlib.Path("app/google-services.json").write_text(json.dumps({
               "project_info": {"project_number": "000000000000", "project_id": "aurora", "storage_bucket": "aurora.appspot.com"},
               "client": [{"client_info": {"mobilesdk_app_id": "1:000000000000:android:0000000000000000",
-                                          "android_client_info": {"package_name": "org.aurora.client"}},
+                                          "android_client_info": {"package_name": "org.levimc.launcher"}},
                           "oauth_client": [], "api_key": [{"current_key": "AIzaSyPlaceholderPlaceholderPlaceho"}],
                           "services": {"appinvite_service": {"other_platform_oauth_client": []}}}],
               "configuration_version": "1"}))
