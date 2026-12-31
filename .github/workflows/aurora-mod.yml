@@ -90,7 +90,7 @@ jobs:
           uintptr_t game = 0;
           Get getItem = nullptr;
           std::atomic<int> pending{0};
-          std::atomic<int> choice{0}, level{32767};
+          std::atomic<int> choice{0}, level{32767}, typed{0};
 
           bool write(uintptr_t at, const void *data, size_t n, int after) {
             uintptr_t page = at & ~uintptr_t(sysconf(_SC_PAGESIZE) - 1);
@@ -110,7 +110,7 @@ jobs:
             if (!c[0x23] || !*reinterpret_cast<void **>(c + 8)) return;
             const uint32_t force = 0x540001c1, normal = 0x540002a1;
             if (!write(game + 0xfd3c314, &force, 4, PROT_READ | PROT_EXEC)) return;
-            int pick = choice, lvl = level;
+            int pick = choice, lvl = typed > 0 ? typed.load() : level.load();
             for (int id = 0; id <= 40; id++) {
               if (pick == 0 ? (id == 27 || id == 28) : id != pick - 1) continue;
               uint64_t e = uint64_t(uint8_t(id)) | (uint64_t(uint32_t(lvl)) << 32);
@@ -148,6 +148,7 @@ jobs:
             int v = atoi(std::string(value).c_str());
             if (key == "enc") choice = v;
             if (key == "lvl") level = v;
+            if (key == "exact") typed = v < 1 ? 0 : (v > 32767 ? 32767 : v);
           }
 
           void onToggle(std::string_view, bool enabled) { wanted = enabled; apply(); }
@@ -165,7 +166,8 @@ jobs:
                   .onToggle(onEnchantToggle)
                   .config("enc", "Encantamiento", pl::modmenu::ConfigType::Radio, "0",
                           "Todos,Proteccion,Prot. fuego,Caida de pluma,Prot. explosiones,Prot. proyectiles,Espinas,Respiracion,Agilidad acuatica,Afinidad acuatica,Filo,Golpeo,Artropodos,Empuje,Aspecto igneo,Saqueo,Eficiencia,Toque de seda,Irrompible,Fortuna,Poder,Golpe,Fuego,Infinidad,Suerte marina,Atraccion,Paso helado,Reparacion,Atadura,Desaparicion,Empalamiento,Propulsion,Lealtad,Conductividad,Disparo multiple,Perforacion,Carga rapida,Velocidad de alma,Sigilo veloz,Rafaga de viento,Densidad,Brecha")
-                  .config("lvl", "Nivel", pl::modmenu::ConfigType::SliderInt, "32767", "1", "32767")
+                  .config("lvl", "Barra de nivel", pl::modmenu::ConfigType::SliderInt, "32767", "1", "32767")
+                  .config("exact", "Nivel escrito (vacio = usar barra)", pl::modmenu::ConfigType::Text, "")
                   .onConfigChanged(onEnchantConfig)
                   .registerModule();
               return pl::modmenu::ModuleBuilder("aurora.fullbright", "Fullbright")
@@ -185,7 +187,7 @@ jobs:
           PL_REGISTER_MOD(Aurora, Aurora::instance())
           CPP
           cat > mod/pkg/manifest.json <<'JSON'
-          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.3.0","entry":"libaurora.so","minecraft_versions":[]}
+          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.3.1","entry":"libaurora.so","minecraft_versions":[]}
           JSON
       - uses: nttld/setup-ndk@v1
         id: ndk
