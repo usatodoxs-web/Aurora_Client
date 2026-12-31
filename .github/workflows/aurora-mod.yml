@@ -29,6 +29,10 @@ jobs:
           #include <cstdint>
           #include <cstring>
           #include <link.h>
+          #include <sys/mman.h>
+          #include <unistd.h>
+          #include <cstdlib>
+          #include <string>
           #include <string_view>
 
           namespace {
@@ -77,14 +81,93 @@ jobs:
             return "Gancho instalado (26.71)";
           }
 
+          // Encantamientos (26.71)
+          using Get = void *(*)(void *);
+          using Set = void (*)(void *, void *);
+          using Copy = void (*)(void *, const void *);
+          using Add = bool (*)(void *, const uint64_t *, bool);
+          using Refresh = void (*)(void *);
+          uintptr_t game = 0;
+          Get getItem = nullptr;
+          std::atomic<int> pending{0};
+          std::atomic<int> choice{0}, level{32767};
+
+          bool write(uintptr_t at, const void *data, size_t n, int after) {
+            uintptr_t page = at & ~uintptr_t(sysconf(_SC_PAGESIZE) - 1);
+            size_t len = at + n - page;
+            int during = (after & PROT_EXEC) ? PROT_READ | PROT_WRITE | PROT_EXEC : PROT_READ | PROT_WRITE;
+            if (mprotect(reinterpret_cast<void *>(page), len, during) != 0) return false;
+            memcpy(reinterpret_cast<void *>(at), data, n);
+            if (after & PROT_EXEC) __builtin___clear_cache(reinterpret_cast<char *>(at), reinterpret_cast<char *>(at + n));
+            mprotect(reinterpret_cast<void *>(page), len, after);
+            return true;
+          }
+
+          void enchant(void *player, void *held) {
+            void *copy = calloc(1, 0x200);  // no se libera: unos bytes por uso
+            reinterpret_cast<Copy>(game + 0x1000aae4)(copy, held);
+            char *c = static_cast<char *>(copy);
+            if (!c[0x23] || !*reinterpret_cast<void **>(c + 8)) return;
+            const uint32_t force = 0x540001c1, normal = 0x540002a1;
+            if (!write(game + 0xfd3c314, &force, 4, PROT_READ | PROT_EXEC)) return;
+            int pick = choice, lvl = level;
+            for (int id = 0; id <= 40; id++) {
+              if (pick == 0 ? (id == 27 || id == 28) : id != pick - 1) continue;
+              uint64_t e = uint64_t(uint8_t(id)) | (uint64_t(uint32_t(lvl)) << 32);
+              reinterpret_cast<Add>(game + 0xfd3c18c)(copy, &e, true);
+            }
+            write(game + 0xfd3c314, &normal, 4, PROT_READ | PROT_EXEC);
+            reinterpret_cast<Set>(game + 0xfc375fc)(player, copy);
+            reinterpret_cast<Refresh>(game + 0xf58c50c)(player);
+          }
+
+          void *heldHook(void *player) {
+            void *item = getItem(player);
+            if (pending.exchange(0)) { enchant(player, item); item = getItem(player); }
+            return item;
+          }
+
+          const char *installEnchant() {
+            dl_iterate_phdr(findGame, &game);
+            if (!game) return "Error: el juego aun no estaba cargado";
+            const uint32_t check = 0x540002a1;
+            if (memcmp(reinterpret_cast<void *>(game + 0xfd3c314), &check, 4) != 0) return "Error: version distinta de Minecraft";
+            int n = 0;
+            for (uintptr_t vt : {uintptr_t(0x13db6d08), uintptr_t(0x13dba9a8)}) {
+              uintptr_t slot = game + vt + 0x270;
+              if (*reinterpret_cast<uintptr_t *>(slot) != game + 0xfc375f4) continue;
+              getItem = reinterpret_cast<Get>(game + 0xfc375f4);
+              uintptr_t mine = reinterpret_cast<uintptr_t>(&heldHook);
+              if (write(slot, &mine, sizeof(mine), PROT_READ)) n++;
+            }
+            return n ? "Elige y enciende para encantar lo de tu mano" : "Error: no encontre al jugador";
+          }
+
+          void onEnchantToggle(std::string_view, bool enabled) { if (enabled) pending = 1; }
+          void onEnchantConfig(std::string_view, std::string_view key, std::string_view value) {
+            int v = atoi(std::string(value).c_str());
+            if (key == "enc") choice = v;
+            if (key == "lvl") level = v;
+          }
+
           void onToggle(std::string_view, bool enabled) { wanted = enabled; apply(); }
           }
 
           class Aurora {
           public:
             static Aurora &instance() { static Aurora a; return a; }
-            bool load() { status = install(); return true; }
+            bool load() { status = install(); enchantStatus = installEnchant(); return true; }
             bool enable() {
+              pl::modmenu::ModuleBuilder("aurora.enchant", "Encantar")
+                  .modId(ll::mod::NativeMod::current()->getId())
+                  .description(enchantStatus)
+                  .defaultEnabled(false)
+                  .onToggle(onEnchantToggle)
+                  .config("enc", "Encantamiento", pl::modmenu::ConfigType::Radio, "0",
+                          "Todos,Proteccion,Prot. fuego,Caida de pluma,Prot. explosiones,Prot. proyectiles,Espinas,Respiracion,Agilidad acuatica,Afinidad acuatica,Filo,Golpeo,Artropodos,Empuje,Aspecto igneo,Saqueo,Eficiencia,Toque de seda,Irrompible,Fortuna,Poder,Golpe,Fuego,Infinidad,Suerte marina,Atraccion,Paso helado,Reparacion,Atadura,Desaparicion,Empalamiento,Propulsion,Lealtad,Conductividad,Disparo multiple,Perforacion,Carga rapida,Velocidad de alma,Sigilo veloz,Rafaga de viento,Densidad,Brecha")
+                  .config("lvl", "Nivel", pl::modmenu::ConfigType::SliderInt, "32767", "1", "32767")
+                  .onConfigChanged(onEnchantConfig)
+                  .registerModule();
               return pl::modmenu::ModuleBuilder("aurora.fullbright", "Fullbright")
                   .modId(ll::mod::NativeMod::current()->getId())
                   .description(status)
@@ -92,16 +175,17 @@ jobs:
                   .onToggle(onToggle)
                   .registerModule();
             }
-            bool disable() { wanted = false; apply(); pl::modmenu::unregisterModule("aurora.fullbright"); return true; }
+            bool disable() { wanted = false; apply(); pl::modmenu::unregisterModule("aurora.enchant"); pl::modmenu::unregisterModule("aurora.fullbright"); return true; }
             bool unload() { return disable(); }
           private:
             const char *status = "Sin iniciar";
+            const char *enchantStatus = "Sin iniciar";
           };
 
           PL_REGISTER_MOD(Aurora, Aurora::instance())
           CPP
           cat > mod/pkg/manifest.json <<'JSON'
-          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.2.0","entry":"libaurora.so","minecraft_versions":[]}
+          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.3.0","entry":"libaurora.so","minecraft_versions":[]}
           JSON
       - uses: nttld/setup-ndk@v1
         id: ndk
