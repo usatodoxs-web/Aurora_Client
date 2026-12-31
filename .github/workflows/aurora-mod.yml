@@ -24,26 +24,84 @@ jobs:
           cat > mod/aurora.cpp <<'CPP'
           #include <pl/Mod.hpp>
           #include <pl/ModMenu.hpp>
+          #include <pl/memory/Hook.hpp>
+          #include <atomic>
+          #include <cstdint>
+          #include <cstring>
+          #include <link.h>
+          #include <string_view>
+
+          namespace {
+          // Minecraft 26.71 (arm64): constructor de las opciones decimales
+          constexpr uintptr_t kOffset = 0x0c7593b4;
+          constexpr unsigned char kBytes[] = {0xff,0xc3,0x02,0xd1,0xeb,0x2b,0x04,0x6d,0xe9,0x23,0x05,0x6d,0xfd,0x7b,0x06,0xa9};
+          using Ctor = void (*)(void *, int, int, int, void *, void *, float, float, float, float);
+          Ctor original = nullptr;
+          std::atomic<char *> gamma{nullptr};
+          std::atomic<bool> wanted{false};
+          float oldMax = 1.0f, oldValue = 0.5f;
+          bool applied = false;
+
+          void apply() {
+            char *o = gamma.load();
+            if (!o) return;
+            float *max = reinterpret_cast<float *>(o + 0x14);
+            float *value = reinterpret_cast<float *>(o + 0x18);
+            if (wanted && !applied) {
+              oldMax = *max; oldValue = *value;
+              *max = 10.0f; *value = 10.0f; applied = true;
+            } else if (!wanted && applied) {
+              *max = oldMax; *value = oldValue; applied = false;
+            }
+          }
+
+          void detour(void *self, int id, int a, int b, void *s1, void *s2, float v, float lo, float hi, float step) {
+            original(self, id, a, b, s1, s2, v, lo, hi, step);
+            if (id == 0x32) { gamma = static_cast<char *>(self); applied = false; }
+          }
+
+          int findGame(dl_phdr_info *info, size_t, void *out) {
+            if (!info->dlpi_name || !strstr(info->dlpi_name, "libminecraftpe")) return 0;
+            *static_cast<uintptr_t *>(out) = info->dlpi_addr;
+            return 1;
+          }
+
+          const char *install() {
+            uintptr_t base = 0;
+            dl_iterate_phdr(findGame, &base);
+            if (!base) return "Error: el juego aun no estaba cargado";
+            void *target = reinterpret_cast<void *>(base + kOffset);
+            if (memcmp(target, kBytes, sizeof(kBytes)) != 0) return "Error: version distinta de Minecraft";
+            if (pl::memory::hook(target, reinterpret_cast<void *>(&detour), reinterpret_cast<void **>(&original)) != 0)
+              return "Error: no se pudo instalar el gancho";
+            return "Gancho instalado (26.71)";
+          }
+
+          void onToggle(std::string_view, bool enabled) { wanted = enabled; apply(); }
+          }
 
           class Aurora {
           public:
             static Aurora &instance() { static Aurora a; return a; }
-            bool load() { return true; }
+            bool load() { status = install(); return true; }
             bool enable() {
-              return pl::modmenu::ModuleBuilder("aurora.main", "Aurora_Client")
+              return pl::modmenu::ModuleBuilder("aurora.fullbright", "Fullbright")
                   .modId(ll::mod::NativeMod::current()->getId())
-                  .description("Primera prueba del mod nativo")
-                  .defaultEnabled(true)
+                  .description(status)
+                  .defaultEnabled(false)
+                  .onToggle(onToggle)
                   .registerModule();
             }
-            bool disable() { pl::modmenu::unregisterModule("aurora.main"); return true; }
+            bool disable() { wanted = false; apply(); pl::modmenu::unregisterModule("aurora.fullbright"); return true; }
             bool unload() { return disable(); }
+          private:
+            const char *status = "Sin iniciar";
           };
 
           PL_REGISTER_MOD(Aurora, Aurora::instance())
           CPP
           cat > mod/pkg/manifest.json <<'JSON'
-          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.1.0","entry":"libaurora.so","minecraft_versions":[]}
+          {"type":"preload-native","name":"Aurora_Client","author":"Aurora","version":"0.2.0","entry":"libaurora.so","minecraft_versions":[]}
           JSON
       - uses: nttld/setup-ndk@v1
         id: ndk
